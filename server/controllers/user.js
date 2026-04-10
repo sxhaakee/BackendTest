@@ -2,6 +2,7 @@ import User from '../models/user.js'
 import Lead from '../models/lead.js'
 import { createError } from '../utils/error.js'
 import bcrypt from 'bcryptjs'
+import { clientSchema, employeeSchema } from '../utils/validation.js'
 
 
 export const getUsers = async (req, res, next) => {
@@ -16,18 +17,17 @@ export const getUsers = async (req, res, next) => {
     }
 }
 
-export const getUser = async (req, res, next) => {
+export const getUser = async (req, res) => {
     try {
+        const user = await User.findById(req.params.id).select('-password')
+        if (!user) {
+            return res.status(404).json({ success: false, message: 'User not found' })
+        }
 
-        const { userId } = req.params
-        const findedUser = await User.findById(userId)
-        if (!findedUser) return next(createError(401, 'User not exist'))
-
-        res.status(200).json({ result: findedUser, message: 'user fetched seccessfully', success: true })
+        res.status(200).json({ success: true, data: user })
 
     } catch (err) {
-        next(createError(500, err.message))
-
+        res.status(500).json({ success: false, message: err.message })
     }
 }
 
@@ -105,33 +105,86 @@ export const getEmployees = async (req, res, next) => {
     }
 }
 
-export const createClient = async (req, res, next) => {
+export const createClient = async (req, res) => {
     try {
+        const { error, value } = clientSchema.validate(req.body)
+        if (error) {
+            return res.status(400).json({ success: false, errors: error.details[0].message })
+        }
 
-        const findedUser = await User.findOne({ email: req.body.email })
-        if (Boolean(findedUser)) return next(createError(400, 'Email already exist'))
+        const existingUser = await User.findOne({ email: value.email })
+        if (existingUser) {
+            return res.status(409).json({ success: false, message: 'Client with this email already exists' })
+        }
 
-        const result = await User.create({ ...req.body, role: 'client' })
-        res.status(200).json({ result, message: 'client created seccessfully', success: true })
+        const newClient = await User.create({ ...value, role: 'client' })
+        res.status(201).json({ success: true, data: newClient })
 
     } catch (err) {
-        next(createError(500, err.message))
+        res.status(500).json({ success: false, message: err.message })
     }
 }
-export const createEmployee = async (req, res, next) => {
+export const createEmployee = async (req, res) => {
     try {
+        const { error, value } = employeeSchema.validate(req.body)
+        if (error) {
+            return res.status(400).json({ success: false, errors: error.details[0].message })
+        }
 
-        const findedUser = await User.findOne({ username: req.body.username })
-        if (Boolean(findedUser)) return next(createError(400, 'Username already exist'))
+        const existingUser = await User.findOne({ email: value.email })
+        if (existingUser) {
+            return res.status(409).json({ success: false, message: 'Employee already exists' })
+        }
 
-        const { password } = req.body
-        const hashedPassword = await bcrypt.hash(password, 12)
-
-        const result = await User.create({ ...req.body, password: hashedPassword, role: 'employee' })
-        res.status(200).json({ result, message: 'employee created seccessfully', success: true })
+        const newEmployee = await User.create({ ...value, userType: 'employee' })
+        res.status(201).json({ success: true, data: newEmployee })
 
     } catch (err) {
-        next(createError(500, err.message))
+        res.status(500).json({ success: false, message: err.message })
+    }
+}
+
+export const updateUser = async (req, res) => {
+    try {
+        const { id } = req.params
+        let updateData = { ...req.body }
+
+        // Strip out protected fields
+        delete updateData.role
+        delete updateData.password
+        delete updateData.userType
+        delete updateData.__v
+
+        // Validate that at least one valid field is provided
+        if (Object.keys(updateData).length === 0) {
+            return res.status(400).json({ success: false, message: 'No valid fields provided for update' })
+        }
+
+        // Validate email format if being updated
+        if (updateData.email) {
+            const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+            if (!emailRegex.test(updateData.email)) {
+                return res.status(400).json({ success: false, message: 'Invalid email format' })
+            }
+        }
+
+        // Validate phone format if being updated
+        if (updateData.phone) {
+            const phoneRegex = /^\d{10,}$/
+            if (!phoneRegex.test(String(updateData.phone))) {
+                return res.status(400).json({ success: false, message: 'Phone must contain only digits and be at least 10 characters' })
+            }
+        }
+
+        const updatedUser = await User.findByIdAndUpdate(id, updateData, { new: true, runValidators: true }).select('-password')
+        if (!updatedUser) {
+            return res.status(404).json({ success: false, message: 'User not found' })
+        }
+
+        res.status(200).json({ success: true, data: updatedUser })
+
+    } catch (err) {
+        res.status(500).json({ success: false, message: err.message })
     }
 }
 
